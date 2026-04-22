@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>即時文字雲</title>
+  <script src="https://cdn.jsdelivr.net/npm/wordcloud@1.2.2/src/wordcloud2.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: #0f0c29;
+      background: linear-gradient(135deg, #0f0c29, #302b63, #24243e);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
+      color: white;
+      overflow: hidden;
+    }
+
+    header {
+      text-align: center;
+      padding: 24px 20px 12px;
+      z-index: 10;
+    }
+
+    header h1 {
+      font-size: clamp(1.4rem, 4vw, 2.2rem);
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      text-shadow: 0 2px 10px rgba(0,0,0,0.5);
+    }
+
+    .stats {
+      font-size: 0.9rem;
+      color: rgba(255,255,255,0.6);
+      margin-top: 6px;
+    }
+
+    .stats span {
+      color: #a78bfa;
+      font-weight: bold;
+      font-size: 1.1rem;
+    }
+
+    #canvas-container {
+      flex: 1;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px;
+    }
+
+    canvas {
+      max-width: 100%;
+      max-height: 100%;
+    }
+
+    .empty-state {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+      color: rgba(255,255,255,0.5);
+    }
+
+    .empty-state .icon { font-size: 64px; }
+    .empty-state p { font-size: 1.1rem; }
+
+    footer {
+      padding: 12px 20px 20px;
+      text-align: center;
+      font-size: 0.8rem;
+      color: rgba(255,255,255,0.3);
+    }
+
+    footer a {
+      color: #a78bfa;
+      text-decoration: none;
+      font-weight: 500;
+    }
+
+    .pulse {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #68d391;
+      margin-right: 6px;
+      animation: pulse 1.5s infinite;
+      vertical-align: middle;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50%       { opacity: 0.4; transform: scale(0.8); }
+    }
+
+    .update-flash {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      background: rgba(104, 211, 145, 0.15);
+      border: 1px solid #68d391;
+      color: #68d391;
+      padding: 8px 16px;
+      border-radius: 20px;
+      font-size: 0.8rem;
+      opacity: 0;
+      transition: opacity 0.3s;
+      pointer-events: none;
+    }
+
+    .update-flash.show { opacity: 1; }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1>☁️ 即時文字雲</h1>
+    <div class="stats">
+      <span class="pulse"></span>即時更新 ·
+      共 <span id="wordCount">0</span> 個關鍵字 ·
+      <span id="uniqueCount">0</span> 種不同詞
+    </div>
+  </header>
+
+  <div id="canvas-container">
+    <div class="empty-state" id="emptyState">
+      <div class="icon">🌱</div>
+      <p>等待大家送出第一個關鍵字…</p>
+      <a href="index.html" style="color:#a78bfa; font-size:0.9rem;">→ 前往投票頁</a>
+    </div>
+    <canvas id="myCanvas"></canvas>
+  </div>
+
+  <div class="update-flash" id="updateFlash">✨ 文字雲已更新</div>
+
+  <footer>
+    <span class="pulse"></span>即時同步 Firebase Firestore ·
+    <a href="index.html">投票頁面</a>
+  </footer>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+    import {
+      getFirestore,
+      collection,
+      onSnapshot
+    } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyDv4OffduiLcJigGvVaV2ANV5NZowDSV_M",
+      authDomain: "teacherstudy-46c01.firebaseapp.com",
+      projectId: "teacherstudy-46c01",
+      storageBucket: "teacherstudy-46c01.firebasestorage.app",
+      messagingSenderId: "965666590410",
+      appId: "1:965666590410:web:da4d226c845ccc20e8ee33"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+    const wordsRef = collection(db, "wordcloud_words");
+
+    const canvas = document.getElementById("myCanvas");
+    const container = document.getElementById("canvas-container");
+    const emptyState = document.getElementById("emptyState");
+    const flash = document.getElementById("updateFlash");
+
+    let isFirst = true;
+
+    function resizeCanvas() {
+      const w = Math.min(container.clientWidth - 20, 1200);
+      const h = Math.min(container.clientHeight - 20, 700);
+      canvas.width  = Math.max(w, 300);
+      canvas.height = Math.max(h, 300);
+    }
+
+    function showFlash() {
+      flash.classList.add("show");
+      setTimeout(() => flash.classList.remove("show"), 1500);
+    }
+
+    const COLORS = [
+      "#f87171", "#fb923c", "#fbbf24", "#a3e635",
+      "#34d399", "#22d3ee", "#818cf8", "#e879f9",
+      "#f472b6", "#60a5fa", "#4ade80", "#facc15"
+    ];
+
+    function drawCloud(wordMap) {
+      resizeCanvas();
+
+      const total = Object.values(wordMap).reduce((a, b) => a + b, 0);
+      const unique = Object.keys(wordMap).length;
+
+      document.getElementById("wordCount").textContent  = total;
+      document.getElementById("uniqueCount").textContent = unique;
+
+      if (unique === 0) {
+        emptyState.style.display = "flex";
+        canvas.style.display = "none";
+        return;
+      }
+
+      emptyState.style.display = "none";
+      canvas.style.display = "block";
+
+      const maxCount = Math.max(...Object.values(wordMap));
+      const minSize = 18;
+      const maxSize = Math.min(canvas.width / 4, 120);
+
+      const list = Object.entries(wordMap)
+        .sort((a, b) => b[1] - a[1])
+        .map(([word, count]) => {
+          const size = minSize + ((count / maxCount) * (maxSize - minSize));
+          return [word, Math.round(size)];
+        });
+
+      WordCloud(canvas, {
+        list,
+        gridSize:      Math.round(canvas.width / 60),
+        weightFactor:  1,
+        fontFamily:    "'Noto Sans TC', 'Microsoft JhengHei', sans-serif",
+        fontWeight:    "bold",
+        color: (word, weight) => COLORS[Math.abs(word.charCodeAt(0)) % COLORS.length],
+        rotateRatio:   0.3,
+        rotationSteps: 2,
+        backgroundColor: "transparent",
+        drawOutOfBound: false,
+        minSize:        10,
+        shrinkToFit:    true,
+      });
+
+      if (!isFirst) showFlash();
+      isFirst = false;
+    }
+
+    // 即時監聽
+    onSnapshot(wordsRef, (snap) => {
+      const wordMap = {};
+      snap.forEach(doc => {
+        const w = (doc.data().word || "").trim();
+        if (w) wordMap[w] = (wordMap[w] || 0) + 1;
+      });
+      drawCloud(wordMap);
+    });
+
+    window.addEventListener("resize", () => {
+      // debounce
+      clearTimeout(window._resizeTimer);
+      window._resizeTimer = setTimeout(() => {
+        const wordCountEl = document.getElementById("wordCount");
+        // re-trigger if we have data
+        if (parseInt(wordCountEl.textContent) > 0) {
+          // snapshot will re-fire on next change; just resize now
+          resizeCanvas();
+        }
+      }, 300);
+    });
+  </script>
+</body>
+</html>

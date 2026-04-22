@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>文字雲投票</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      font-family: 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
+      padding: 20px;
+    }
+
+    .card {
+      background: white;
+      border-radius: 24px;
+      padding: 48px 40px;
+      max-width: 480px;
+      width: 100%;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.2);
+      text-align: center;
+    }
+
+    .emoji { font-size: 56px; margin-bottom: 16px; }
+
+    h1 {
+      font-size: 1.6rem;
+      color: #2d3748;
+      margin-bottom: 8px;
+      line-height: 1.4;
+    }
+
+    .subtitle {
+      color: #718096;
+      font-size: 0.95rem;
+      margin-bottom: 36px;
+    }
+
+    .input-group {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    input[type="text"] {
+      flex: 1;
+      padding: 14px 18px;
+      border: 2px solid #e2e8f0;
+      border-radius: 12px;
+      font-size: 1.1rem;
+      font-family: inherit;
+      transition: border-color 0.2s;
+      outline: none;
+    }
+
+    input[type="text"]:focus {
+      border-color: #667eea;
+    }
+
+    button {
+      padding: 14px 24px;
+      background: linear-gradient(135deg, #667eea, #764ba2);
+      color: white;
+      border: none;
+      border-radius: 12px;
+      font-size: 1.05rem;
+      font-family: inherit;
+      font-weight: bold;
+      cursor: pointer;
+      transition: transform 0.15s, opacity 0.15s;
+      white-space: nowrap;
+    }
+
+    button:hover { opacity: 0.9; transform: translateY(-1px); }
+    button:active { transform: translateY(0); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+
+    .hint {
+      font-size: 0.82rem;
+      color: #a0aec0;
+      margin-bottom: 24px;
+    }
+
+    .success-msg {
+      display: none;
+      background: #f0fff4;
+      border: 1.5px solid #68d391;
+      border-radius: 12px;
+      padding: 14px;
+      color: #276749;
+      font-size: 0.95rem;
+      margin-bottom: 16px;
+      animation: fadeIn 0.3s ease;
+    }
+
+    .error-msg {
+      display: none;
+      background: #fff5f5;
+      border: 1.5px solid #fc8181;
+      border-radius: 12px;
+      padding: 14px;
+      color: #c53030;
+      font-size: 0.95rem;
+      margin-bottom: 16px;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(-8px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    .counter {
+      margin-top: 20px;
+      padding-top: 20px;
+      border-top: 1px solid #e2e8f0;
+      color: #718096;
+      font-size: 0.9rem;
+    }
+
+    .counter span {
+      font-weight: bold;
+      color: #667eea;
+      font-size: 1.1rem;
+    }
+
+    .display-link {
+      display: inline-block;
+      margin-top: 16px;
+      color: #667eea;
+      font-size: 0.88rem;
+      text-decoration: none;
+      font-weight: 500;
+    }
+
+    .display-link:hover { text-decoration: underline; }
+
+    .tag-preview {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+      margin-top: 16px;
+      min-height: 36px;
+    }
+
+    .tag {
+      background: #ebf4ff;
+      color: #4c6ef5;
+      padding: 4px 12px;
+      border-radius: 20px;
+      font-size: 0.85rem;
+      animation: fadeIn 0.3s ease;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="emoji">💬</div>
+    <h1>你的關鍵字是什麼？</h1>
+    <p class="subtitle">輸入今天課堂上印象最深刻的一個詞</p>
+
+    <div id="successMsg" class="success-msg">✅ 送出成功！你的詞已加入文字雲 🎉</div>
+    <div id="errorMsg" class="error-msg">❌ 送出失敗，請稍後再試</div>
+
+    <div class="input-group">
+      <input
+        type="text"
+        id="wordInput"
+        placeholder="輸入關鍵字…"
+        maxlength="20"
+        autocomplete="off"
+      />
+      <button id="submitBtn" onclick="submitWord()">送出</button>
+    </div>
+    <div class="hint">限 20 字以內，每人可多次投票</div>
+
+    <div class="tag-preview" id="recentTags"></div>
+
+    <div class="counter">
+      目前共有 <span id="totalCount">0</span> 個關鍵字
+    </div>
+    <a class="display-link" href="display.html" target="_blank">📊 查看即時文字雲 →</a>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+    import {
+      getFirestore,
+      collection,
+      addDoc,
+      onSnapshot,
+      serverTimestamp,
+      query,
+      orderBy,
+      limit
+    } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyDv4OffduiLcJigGvVaV2ANV5NZowDSV_M",
+      authDomain: "teacherstudy-46c01.firebaseapp.com",
+      projectId: "teacherstudy-46c01",
+      storageBucket: "teacherstudy-46c01.firebasestorage.app",
+      messagingSenderId: "965666590410",
+      appId: "1:965666590410:web:da4d226c845ccc20e8ee33"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+    const wordsRef = collection(db, "wordcloud_words");
+
+    // 即時監聽總數 + 最新標籤
+    const q = query(wordsRef, orderBy("created_at", "desc"), limit(20));
+    onSnapshot(wordsRef, (snap) => {
+      document.getElementById("totalCount").textContent = snap.size;
+    });
+    onSnapshot(q, (snap) => {
+      const tags = document.getElementById("recentTags");
+      tags.innerHTML = "";
+      snap.docs.slice(0, 10).forEach(doc => {
+        const tag = document.createElement("span");
+        tag.className = "tag";
+        tag.textContent = doc.data().word || "";
+        tags.appendChild(tag);
+      });
+    });
+
+    // 全域函式
+    window.submitWord = async function () {
+      const input = document.getElementById("wordInput");
+      const word = input.value.trim();
+      const btn = document.getElementById("submitBtn");
+      const successMsg = document.getElementById("successMsg");
+      const errorMsg = document.getElementById("errorMsg");
+
+      if (!word) { input.focus(); return; }
+
+      btn.disabled = true;
+      successMsg.style.display = "none";
+      errorMsg.style.display = "none";
+
+      try {
+        await addDoc(wordsRef, {
+          word: word,
+          created_at: serverTimestamp()
+        });
+        input.value = "";
+        successMsg.style.display = "block";
+        setTimeout(() => successMsg.style.display = "none", 3000);
+      } catch (e) {
+        errorMsg.style.display = "block";
+        console.error(e);
+      } finally {
+        btn.disabled = false;
+        input.focus();
+      }
+    };
+
+    // Enter 鍵送出
+    document.getElementById("wordInput").addEventListener("keydown", e => {
+      if (e.key === "Enter") window.submitWord();
+    });
+  </script>
+</body>
+</html>
